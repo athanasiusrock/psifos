@@ -1,0 +1,172 @@
+
+
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Psifos – Tamper‑Evident Log (visible)</title>
+<style>
+  :root{--bg:#f7f7f7;--card:#fff;--mut:#6b7280;--ok:#0a7;--bad:#c00}
+  body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;margin:0;background:var(--bg)}
+  .wrap{max-width:1000px;margin:32px auto;padding:0 16px}
+  .card{background:var(--card);border:1px solid #e5e5e5;border-radius:16px;box-shadow:0 2px 12px rgba(0,0,0,.05)}
+  header{padding:20px 22px;border-bottom:1px solid #eee}
+  h1{margin:0;font-size:20px}
+  p.meta{margin:6px 0 0;color:var(--mut);font-size:13px}
+  .controls{display:flex;gap:10px;flex-wrap:wrap;padding:14px 22px;border-bottom:1px solid #eee}
+  button{padding:10px 14px;border-radius:12px;border:1px solid #222;background:#111;color:#fff;font-weight:600;cursor:pointer}
+  button.secondary{background:#fff;color:#111}
+  .tally{padding:12px 22px;font-size:16px}
+  .status{padding:10px 22px;font-family:ui-monospace,Consolas,monospace;border-top:1px solid #eee;border-bottom:1px solid #eee}
+  .status.ok{color:var(--ok)} .status.bad{color:var(--bad)}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{padding:8px 10px;border-bottom:1px solid #eee;text-align:left;vertical-align:top}
+  th{background:#fafafa;font-weight:600}
+  code{background:#f3f4f6;padding:2px 6px;border-radius:6px}
+  .muted{color:var(--mut)}
+  .small{font-size:12px}
+</style>
+
+<div class="wrap card">
+  <header>
+    <h1>Should we build more Psifos nodes?</h1>
+    <p class="meta">Every vote is an append‑only record with a SHA‑256 hash of its canonical form. Any change breaks the chain.</p>
+  </header>
+
+  <div class="controls">
+    <button id="yesBtn">YES</button>
+    <button class="secondary" id="noBtn">NO</button>
+    <button class="secondary" id="verifyBtn">Verify Chain</button>
+    <button class="secondary" id="exportBtn">Export Log</button>
+    <button class="secondary" id="resetBtn" title="Clears local log only">Reset</button>
+    <span class="small muted" id="tip"></span>
+  </div>
+
+  <div class="tally">YES: <b id="yesCount">0</b> &nbsp;|&nbsp; NO: <b id="noCount">0</b></div>
+  <div id="status" class="status">Ready.</div>
+
+  <div style="overflow:auto">
+    <table id="logTable">
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>choice</th>
+          <th>timestamp</th>
+          <th>prevHash</th>
+          <th>hash</th>
+        </tr>
+      </thead>
+      <tbody><!-- rows render here --></tbody>
+    </table>
+  </div>
+
+  <div style="padding:12px 22px" class="small muted">
+    <p><b>Record schema</b> → <code>{ n, choice, ts, prevHash, hash }</code>. Hash = SHA‑256 of the stable JSON of the record <i>without</i> the <code>hash</code> field.</p>
+  </div>
+</div>
+
+<script>
+// ===== helpers: stable JSON + SHA-256(hex) + time =====
+function stableStringify(obj){
+  const keys = Object.keys(obj).sort();
+  let out = '{', first = true;
+  for (const k of keys){ if(!first) out+=','; first=false; out+=JSON.stringify(k)+':'+JSON.stringify(obj[k]); }
+  return out + '}';
+}
+async function sha256Hex(str){
+  const enc = new TextEncoder().encode(str);
+  const digest = await crypto.subtle.digest('SHA-256', enc);
+  return [...new Uint8Array(digest)].map(b=>b.toString(16).padStart(2,'0')).join('');
+}
+function fmtTs(s){ const d=new Date(s*1000); return d.toISOString().replace('T',' ').replace('Z',' UTC'); }
+
+// ===== storage =====
+const KEY='psifos:index2:log';
+function loadLog(){ try { return JSON.parse(localStorage.getItem(KEY)||'[]'); } catch { return []; } }
+function saveLog(log){ localStorage.setItem(KEY, JSON.stringify(log)); }
+
+// ===== core operations =====
+async function appendVote(choice){
+  const log=loadLog();
+  const n=log.length+1, ts=Math.floor(Date.now()/1000), prevHash=log.length?log[log.length-1].hash:null;
+  const rec={ n, choice, ts, prevHash };
+  const hash=await sha256Hex(stableStringify(rec));
+  log.push({ ...rec, hash });
+  saveLog(log);
+  render();
+  setStatus(`Appended #${n} ${choice} | hash ${hash.slice(0,12)}…`);
+  verifyChain(false);
+}
+
+async function verifyChain(showOK=true){
+  const log=loadLog();
+  if(!log.length){ setStatus('Log empty. Nothing to verify.','ok'); return true; }
+  for(let i=0;i<log.length;i++){
+    const rec=log[i];
+    if(rec.n!==i+1){ setStatus(`⚠️ Index mismatch at i=${i}: rec.n=${rec.n}`,'bad'); return false; }
+    if(i===0 && rec.prevHash!==null){ setStatus('⚠️ First record prevHash must be null','bad'); return false; }
+    if(i>0 && rec.prevHash!==log[i-1].hash){ setStatus(`⚠️ Broken link at #${rec.n}: prevHash != previous hash`,'bad'); return false; }
+    const {hash, ...withoutHash}=rec;
+    const expected=await sha256Hex(stableStringify(withoutHash));
+    if(hash!==expected){ setStatus(`⚠️ Hash mismatch at #${rec.n}: got ${hash.slice(0,12)}…, expected ${expected.slice(0,12)}…`,'bad'); return false; }
+  }
+  if(showOK) setStatus(`Chain OK • ${log.length} records`,'ok');
+  return true;
+}
+
+function tally(log=loadLog()){
+  let Y=0,N=0; for(const r of log){ if(r.choice==='YES') Y++; else if(r.choice==='NO') N++; }
+  return {Y,N};
+}
+
+// ===== UI render =====
+function render(){
+  const log=loadLog();
+  const {Y,N}=tally(log);
+  document.getElementById('yesCount').textContent=Y;
+  document.getElementById('noCount').textContent=N;
+
+  const tbody=document.querySelector('#logTable tbody');
+  tbody.innerHTML='';
+  for(const r of log){
+    const tr=document.createElement('tr');
+    tr.innerHTML = `
+      <td>${r.n}</td>
+      <td>${r.choice}</td>
+      <td><span class="muted">${fmtTs(r.ts)}</span><br><span class="small">${r.ts}</span></td>
+      <td><code title="${r.prevHash}">${r.prevHash===null?'<em>null</em>':r.prevHash.slice(0,20)+'…'}</code></td>
+      <td><code title="${r.hash}">${r.hash.slice(0,20)}…</code></td>`;
+    tbody.appendChild(tr);
+  }
+  document.getElementById('tip').textContent = `Stored locally in this browser as ${KEY}`;
+}
+
+function setStatus(text, cls){
+  const el=document.getElementById('status');
+  el.textContent=text; el.className='status';
+  if(cls==='ok') el.classList.add('ok');
+  if(cls==='bad') el.classList.add('bad');
+}
+
+// ===== export & reset =====
+function exportLog(){
+  const log=loadLog();
+  const blob=new Blob([JSON.stringify(log,null,2)],{type:'application/json'});
+  const url=URL.createObjectURL(blob);
+  const a=Object.assign(document.createElement('a'),{href:url,download:'psifos-index2-log.json'}); a.click();
+  URL.revokeObjectURL(url);
+}
+async function resetLog(){
+  if(!confirm('Clear local log? This only affects this browser.')) return;
+  localStorage.removeItem(KEY); render(); setStatus('Log cleared.','ok');
+}
+
+// ===== wire up =====
+document.getElementById('yesBtn').onclick=()=>appendVote('YES');
+document.getElementById('noBtn').onclick =()=>appendVote('NO');
+document.getElementById('verifyBtn').onclick=()=>verifyChain();
+document.getElementById('exportBtn').onclick=()=>exportLog();
+document.getElementById('resetBtn').onclick =()=>resetLog();
+
+render(); verifyChain(false); // initial paint + silent check
+</script>
