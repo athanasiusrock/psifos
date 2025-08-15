@@ -1,0 +1,72 @@
+[
+  {
+    "n": 1,
+    "choice": "YES",
+    "ts": 1755280945,
+    "prevHash": null,
+    "hash": "64ecbfe9ac2f4610b0d87f65a64d083424d1698277ec03a08ca88c1966f692d0"
+  },
+  {
+    "n": 2,
+    "choice": "YES",
+    "ts": 1755280946,
+    "prevHash": "64ecbfe9ac2f4610b0d87f65a64d083424d1698277ec03a08ca88c1966f692d0",
+    "hash": "a3249e985b7cf430fb65ea0f9e505bcd6838f7d59337cd545465905a3cefbc30"
+  },
+  {
+    "n": 3,
+    "choice": "NO",
+    "ts": 1755280946,
+    "prevHash": "a3249e985b7cf430fb65ea0f9e505bcd6838f7d59337cd545465905a3cefbc30",
+    "hash": "874e70b802aea33a56d12a6a634c52dc5a61d2b565ee5450b3aeaaa3aaa49692"
+  },
+  {
+    "n": 4,
+    "choice": "NO",
+    "ts": 1755280946,
+    "prevHash": "874e70b802aea33a56d12a6a634c52dc5a61d2b565ee5450b3aeaaa3aaa49692",
+    "hash": "61254fc16fc57f25f5dcece6e29a212ee1d1a3757a3c593095c17766efd13f92"
+  },
+  {
+    "n": 5,
+    "choice": "NO",
+    "ts": 1755280947,
+    "prevHash": "61254fc16fc57f25f5dcece6e29a212ee1d1a3757a3c593095c17766efd13f92",
+    "hash": "6cc742da9278c11c7d28d558201c591184e719859afd10eb29ad88dd3ca9e1ff"
+  },
+  {
+    "n": 6,
+    "choice": "YES",
+    "ts": 1755280947,
+    "prevHash": "6cc742da9278c11c7d28d558201c591184e719859afd10eb29ad88dd3ca9e1ff",
+    "hash": "d045ab291b436cca15f32086c2f599af8ae721a513609d5370c2a0196dd08545"
+  },
+  {
+    "n": 7,
+    "choice": "YES",
+    "ts": 1755280947,
+    "prevHash": "d045ab291b436cca15f32086c2f599af8ae721a513609d5370c2a0196dd08545",
+    "hash": "32f823526843cb077862bce1b333074d0ab49432438338cd2f01bdff5c28cc7a"
+  },
+  {
+    "n": 8,
+    "choice": "YES",
+    "ts": 1755281121,
+    "prevHash": "32f823526843cb077862bce1b333074d0ab49432438338cd2f01bdff5c28cc7a",
+    "hash": "b969ffeb42272b4ade1b6bed4647edce89873d05ac029234c6abea2679afe1f1"
+  },
+  {
+    "n": 9,
+    "choice": "YES",
+    "ts": 1755281121,
+    "prevHash": "b969ffeb42272b4ade1b6bed4647edce89873d05ac029234c6abea2679afe1f1",
+    "hash": "e196e28f2b3f16873a9c05d6fb6856ce121d859577c21cf91862d802592c98bf"
+  },
+  {
+    "n": 10,
+    "choice": "YES",
+    "ts": 1755281274,
+    "prevHash": "e196e28f2b3f16873a9c05d6fb6856ce121d859577c21cf91862d802592c98bf",
+    "hash": "2c22a2eb6376db5ea149b6af0ed0a7e1c5e6aa91f88880515ebe1421e8e90f4b"
+  }
+]

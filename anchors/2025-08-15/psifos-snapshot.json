@@ -1,0 +1,14 @@
+{
+  "version": "psifos-snap-1",
+  "pollId": "psifos-demo-001",
+  "created": 1755281475,
+  "tally": {
+    "yes": 7,
+    "no": 3
+  },
+  "tipHash": "2c22a2eb6376db5ea149b6af0ed0a7e1c5e6aa91f88880515ebe1421e8e90f4b",
+  "records": 10,
+  "recordsCID": "QmYHX1qQrdLV5RCE2LtocFFAA2zc7bJzCziszAaC57ZdvE",
+  "digest": "0c87f10dd2faf6aa4ead2cd18e6650e039609f2888c76fb559a0ca481480b884",
+  "prevSnapshotCID": null
+}

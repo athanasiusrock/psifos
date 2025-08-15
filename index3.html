@@ -1,0 +1,589 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Psifos – Tamper-Evident Log v3</title>
+<style>
+  :root{--bg:#f7f7f7;--card:#fff;--mut:#6b7280;--ok:#0a7;--bad:#c00}
+  body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;margin:0;background:var(--bg);color:#111;}
+  .wrap{max-width:1000px;margin:32px auto;padding:0 16px}
+  .card{background:var(--card);border:1px solid #e5e5e5;border-radius:16px;box-shadow:0 2px 12px rgba(0,0,0,.05)}
+  header{padding:20px 22px;border-bottom:1px solid #eee}
+  h1{margin:0;font-size:20px}
+  p.meta{margin:6px 0 0;color:var(--mut);font-size:13px}
+  .controls{display:flex;gap:10px;flex-wrap:wrap;padding:14px 22px;border-bottom:1px solid #eee}
+  button{padding:10px 14px;border-radius:12px;border:1px solid #222;background:#111;color:#fff;font-weight:600;cursor:pointer}
+  button.secondary{background:#fff;color:#111}
+  input[type=text]{padding:8px;border:1px solid #ccc;border-radius:8px;flex:1}
+  .tally{padding:12px 22px;font-size:16px}
+  .status{padding:10px 22px;font-family:ui-monospace,Consolas,monospace;border-top:1px solid #eee;border-bottom:1px solid #eee}
+  .status.ok{color:var(--ok)} .status.bad{color:var(--bad)}
+  .ok{color:var(--ok)} .bad{color:var(--bad)}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{padding:8px 10px;border-bottom:1px solid #eee;text-align:left;vertical-align:top}
+  th{background:#fafafa;font-weight:600}
+  code{background:#f3f4f6;padding:2px 6px;border-radius:6px}
+  .muted{color:var(--mut)}
+  .small{font-size:12px}
+  .section{padding:16px 22px;border-top:1px solid #eee}
+  .section h2{margin-top:0;font-size:16px}
+  @media(max-width:600px){button{flex:1} .controls{flex-direction:column}}
+  .console{padding:10px 22px;border-top:1px dashed #eee;font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#444;max-height:140px;overflow:auto}
+  /* Dark theme overrides */
+  :root[data-theme="dark"]{--bg:#0b0c0e;--card:#121417;--mut:#9aa0a6}
+  :root[data-theme="dark"] body{color:#eaecef}
+  :root[data-theme="dark"] .card{border-color:#21262d;box-shadow:0 2px 12px rgba(0,0,0,.6)}
+  :root[data-theme="dark"] header,
+  :root[data-theme="dark"] .controls,
+  :root[data-theme="dark"] .status,
+  :root[data-theme="dark"] .section,
+  :root[data-theme="dark"] th,
+  :root[data-theme="dark"] td{border-color:#2d333b !important}
+  :root[data-theme="dark"] th{background:#161b22}
+  :root[data-theme="dark"] code{background:#161b22}
+  :root[data-theme="dark"] button.secondary{background:#1f242d;color:#eaecef;border-color:#3a3f47}
+</style>
+</head>
+<body>
+
+<div class="wrap card">
+  <header>
+    <h1>Should we build more Psifos nodes?</h1>
+    <p class="meta">Every vote is an append-only record with a SHA-256 hash of its canonical form. Any change breaks the chain.</p>
+  </header>
+
+  <div class="controls">
+    <button id="yesBtn">YES</button>
+    <button class="secondary" id="noBtn">NO</button>
+    <button class="secondary" id="verifyBtn">Verify Chain</button>
+    <button class="secondary" id="exportLogBtn" disabled>Export Full Log (JSON)</button>
+    <button class="secondary" id="exportSnapBtn" disabled>Export Snapshot (JSON)</button>
+    <button class="secondary" id="resetBtn" title="Clears local log only">Reset</button>
+    <button class="secondary" id="themeBtn" title="Toggle light/dark">Dark Mode</button>
+    <span class="small muted" id="tip"></span>
+  </div>
+
+  <div class="tally">YES: <b id="yesCount">0</b> &nbsp;|&nbsp; NO: <b id="noCount">0</b></div>
+  <div id="status" class="status">Ready.</div>
+  <div id="logConsole" class="console"></div>
+  <div class="section">
+    <h2>Digest & Tip</h2>
+    <p class="small muted">Digest = SHA-256 of the canonical JSON of the log (keys sorted, records in order). Tip is the last record's hash.</p>
+    <div class="small" style="display:flex;flex-direction:column;gap:6px">
+      <div>Digest: <code id="digestFull">—</code></div>
+      <div>Tip Hash: <code id="tipFull">—</code></div>
+    </div>
+  </div>
+
+  <div style="overflow:auto">
+    <table id="logTable">
+      <thead>
+        <tr><th>#</th><th>choice</th><th>timestamp</th><th>prevHash</th><th>hash</th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <div class="section">
+    <h2>Snapshot & IPFS</h2>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <input id="recordsCid" type="text" placeholder="Records CID">
+      <input id="snapshotCid" type="text" placeholder="Snapshot CID">
+      <input id="prevSnapshotCid" type="text" placeholder="Prev Snapshot CID (optional)">
+      <button class="secondary" id="verifyCidBtn">Verify From CIDs</button>
+      <div id="verifyCidStatus" class="small muted" style="margin-top:6px"> </div>
+      <p class="small muted">Paste raw CIDs (no angle brackets). If a gateway is slow, the verifier tries several and times out after ~7s each.</p>
+    </div>
+  </div>
+
+  <div class="section">
+    <h2>OpenTimestamps</h2>
+    <p class="small muted">Copy the digest and use external tools to create a timestamp proof. Attach the resulting .ots file here for reference only.</p>
+    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+      <button class="secondary" id="downloadDigestBtn">Download digest.bin</button>
+      <label class="secondary" style="display:inline-block;padding:10px 14px;border-radius:12px;border:1px solid #222;background:#fff;color:#111;cursor:pointer">
+        Attach OTS Proof
+        <input type="file" id="otsInput" accept=".ots" style="display:none">
+      </label>
+      <span class="small muted" id="otsName">No proof attached</span>
+    </div>
+  </div>
+
+
+</div>
+
+  <div class="section">
+    <h2>Manual Checkpoint & Verification Guide (v3)</h2>
+    <p class="small muted">Create a public, independently verifiable checkpoint using IPFS + OpenTimestamps. Copy‑paste commands are prefilled with your live digest.</p>
+
+    <div class="small" style="margin:10px 0 6px 0">
+      <b>Prerequisites (one‑time)</b>
+      <div class="small muted">Use these checks; if something is missing, install from the official docs: https://docs.ipfs.tech/ (IPFS/Kubo) and https://opentimestamps.org/ (OTS).</div>
+<pre><code># Check tools
+ipfs --version   # IPFS/Kubo CLI (for pinning via local node)
+jq --version     # used for pretty‑printing JSON (optional)
+xxd -v           # used to turn digest hex into binary
+ots --version    # OpenTimestamps client
+</code></pre>
+    </div>
+
+    <ol class="small" style="line-height:1.5">
+      <li><b>Verify local chain</b>
+        <div class="small muted">Click <b>Verify Chain</b> above; it must be green.</div>
+      </li>
+
+      <li style="margin-top:10px"><b>Export artifacts</b>
+        <div class="small muted">Click <b>Export Full Log (JSON)</b> → saves <span class="kbd">psifos-log.json</span>. Then <b>Export Snapshot (JSON)</b> → saves <span class="kbd">psifos-snapshot.json</span>.</div>
+      </li>
+
+      <li style="margin-top:10px"><b>Start IPFS & pin artifacts</b>
+        <div class="small muted">First time only: initialize and start a local node, then add the exported files.</div>
+<pre><code>ipfs init         # one-time
+ipfs daemon       # keep this running in a terminal
+ipfs add psifos-log.json
+ipfs add psifos-snapshot.json
+</code></pre>
+        <div class="small muted">Copy the printed CIDs and paste them into the fields above. Alternatively, use a pinning service UI (Pinata/Web3.Storage/Infura) to upload both files and copy those CIDs.</div>
+      </li>
+
+      <li style="margin-top:10px"><b>Verify from CIDs</b>
+        <div class="small muted">Paste into <b>Records CID</b> and <b>Snapshot CID</b> → click <b>Verify From CIDs</b>. You should see <span class="ok">Remote files verified ✓</span>.</div>
+      </li>
+
+      <li style="margin-top:10px"><b>Anchor digest with OpenTimestamps</b></li>
+      <ul class="small">
+        <li><b>Make digest.bin</b> (matches the digest printed above):
+<pre><code id="cmdDigestEcho2">echo -n &lt;digest-hex&gt; | xxd -r -p > digest.bin</code></pre>
+        </li>
+        <li><b>Stamp</b> (requests timestamp):
+<pre><code>ots stamp digest.bin</code></pre>
+        </li>
+        <li><b>Verify / upgrade</b> (repeat until fully anchored to Bitcoin):
+<pre><code>ots verify digest.bin.ots
+ots upgrade digest.bin.ots</code></pre>
+        </li>
+        <li><b>Attach proof (optional)</b>: use <b>Attach OTS Proof</b> above to keep the <span class="kbd">.ots</span> file with this session.</li>
+      </ul>
+
+      <li style="margin-top:10px"><b>Optional: quick CLI checks</b>
+<pre><code># Replace &lt;CID&gt; with yours; angle brackets are placeholders only
+ipfs cat &lt;RecordsCID&gt; | jq . | head
+ipfs cat &lt;SnapshotCID&gt; | jq .
+</code></pre>
+      </li>
+
+      <li style="margin-top:10px"><b>Troubleshooting</b>
+        <ul>
+          <li class="small"><b>Slow/blocked gateway</b>: add more in the field above; we race gateways with ~7s timeouts.</li>
+          <li class="small"><b>CID typos</b>: paste raw CIDs (no spaces, no brackets).</li>
+          <li class="small"><b>Local IPFS</b>: run <span class="kbd">ipfs daemon</span> to use <code>http://127.0.0.1:8080/ipfs/&lt;CID&gt;</code>.</li>
+          <li class="small"><b>Clipboard</b>: on <span class="kbd">file://</span>, use the printed digest or <b>Download digest.bin</b>.</li>
+          <li class="small"><b>Cache</b>: hard refresh if UI looks stale.</li>
+        </ul>
+      </li>
+    </ol>
+
+    <div class="section">
+      <h2>Quick Ops (copy‑paste)</h2>
+      <p class="small muted">Run these in a terminal. They’re prefilled for this session. Use <b>Export Checkpoint</b> first.</p>
+
+      <div style="margin:10px 0">
+        <div class="small"><b>Step 1 — Export checkpoint</b></div>
+        <div class="small muted" style="margin:4px 0 6px">Verifies the local chain, then downloads <code>psifos-log.json</code>, <code>psifos-snapshot.json</code> and <code>digest.bin</code>. Keep IPFS running in a separate terminal for the next step.</div>
+        <button class="secondary" id="exportCheckpointBtn" title="Verify + export log, snapshot, digest.bin">Export Checkpoint (log + snapshot + digest.bin)</button>
+      </div>
+
+      <div class="small" style="display:flex;gap:14px;flex-wrap:wrap">
+        <div style="flex:1;min-width:260px">
+          <div class="small"><b>Step 2 — Check tools</b></div>
+          <div style="position:relative">
+<pre><code id="cmdCheckTools">ipfs --version
+jq --version
+xxd -v
+ots --version</code></pre>
+            <button class="secondary" data-copy="cmdCheckTools" style="position:absolute;right:8px;top:8px">Copy</button>
+          </div>
+        </div>
+
+        <div style="flex:1;min-width:260px">
+          <div class="small"><b>Step 3 — Init & daemon (one‑time)</b></div>
+          <div style="position:relative">
+<pre><code id="cmdIpfsInit">ipfs init
+ipfs daemon</code></pre>
+            <button class="secondary" data-copy="cmdIpfsInit" style="position:absolute;right:8px;top:8px">Copy</button>
+          </div>
+        </div>
+
+        <div style="flex:1;min-width:260px">
+          <div class="small"><b>Step 4 — Pin exports (new terminal tab)</b></div>
+          <div style="position:relative">
+<pre><code id="cmdIpfsAdd">ipfs add psifos-log.json
+ipfs add psifos-snapshot.json</code></pre>
+            <button class="secondary" data-copy="cmdIpfsAdd" style="position:absolute;right:8px;top:8px">Copy</button>
+          </div>
+        </div>
+
+        <div style="flex:1;min-width:260px">
+          <div class="small"><b>Step 5 — OTS stamp & verify</b></div>
+          <div style="position:relative">
+<pre><code id="cmdOts">ots stamp digest.bin
+ots verify digest.bin.ots
+ots upgrade digest.bin.ots</code></pre>
+            <button class="secondary" data-copy="cmdOts" style="position:absolute;right:8px;top:8px">Copy</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ===== helpers ===== */
+/* ===== theme ===== */
+const THEME_KEY='psifos:theme';
+function applyTheme(t){
+  document.documentElement.setAttribute('data-theme', t);
+  try{ localStorage.setItem(THEME_KEY,t); }catch{}
+  const btn=document.getElementById('themeBtn');
+  if(btn) btn.textContent = (t==='dark' ? 'Light Mode' : 'Dark Mode');
+}
+function initTheme(){
+  let t=null;
+  try{ t=localStorage.getItem(THEME_KEY); }catch{}
+  if(!t){ t = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark':'light'; }
+  applyTheme(t);
+}
+function logc(...a){
+  try{ console.log('[psifos]', ...a); }catch{}
+  const el=document.getElementById('logConsole'); if(!el) return;
+  const line=document.createElement('div'); line.textContent=a.map(x=>typeof x==='string'?x:JSON.stringify(x)).join(' ');
+  el.appendChild(line); el.scrollTop=el.scrollHeight;
+}
+// stable JSON stringify with sorted keys (handles arrays recursively)
+function stableStringify(obj){
+  if(Array.isArray(obj)) return '[' + obj.map(stableStringify).join(',') + ']';
+  if(obj && typeof obj === 'object'){
+    return '{' + Object.keys(obj).sort().map(k => JSON.stringify(k)+':'+stableStringify(obj[k])).join(',') + '}';
+  }
+  return JSON.stringify(obj);
+}
+
+// SHA-256 -> hex string, accepts string or Uint8Array
+async function sha256Hex(data){
+  const bytes = (typeof data === 'string') ? new TextEncoder().encode(data) : data;
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest)).map(b=>b.toString(16).padStart(2,'0')).join('');
+}
+
+function fmtTs(s){ const d=new Date(s*1000); return d.toISOString().replace('T',' ').replace('Z',' UTC'); }
+
+async function updateDigestUI(){
+  const log=loadLog();
+  const digest=await sha256Hex(stableStringify(log));
+  const tip=log.length? log[log.length-1].hash : null;
+  document.getElementById('digestFull').textContent = digest || '—';
+  document.getElementById('tipFull').textContent = tip || '—';
+  // Prefill guide commands if present
+  try{
+    const echoEl = document.getElementById('cmdDigestEcho');
+    if(echoEl && digest){ echoEl.textContent = `echo -n ${digest} | xxd -r -p > digest.bin`; }
+    const echoEl2 = document.getElementById('cmdDigestEcho2');
+    if(echoEl2 && digest){ echoEl2.textContent = `echo -n ${digest} | xxd -r -p > digest.bin`; }
+    const stampEl = document.getElementById('cmdOtsStamp');
+    if(stampEl){ stampEl.textContent = 'ots stamp digest.bin'; }
+    const verEl = document.getElementById('cmdOtsVerify');
+    if(verEl){ verEl.textContent = 'ots verify digest.bin.ots\nots upgrade digest.bin.ots'; }
+  }catch(_){}
+  return {digest, tip};
+}
+function hexToBytes(hex){
+  if(hex.length%2!==0) throw new Error('bad hex');
+  const out=new Uint8Array(hex.length/2);
+  for(let i=0;i<hex.length;i+=2){ out[i/2]=parseInt(hex.slice(i,i+2),16); }
+  return out;
+}
+async function downloadDigestBin(){
+  const {digest}=await updateDigestUI();
+  if(!digest){ setStatus('No digest available','bad'); return; }
+  const bytes=hexToBytes(digest);
+  const blob=new Blob([bytes],{type:'application/octet-stream'});
+  const url=URL.createObjectURL(blob);
+  Object.assign(document.createElement('a'),{href:url,download:'digest.bin'}).click();
+  URL.revokeObjectURL(url);
+}
+
+/* ===== storage ===== */
+const CID_KEYS=['recordsCid','snapshotCid','prevSnapshotCid'];
+function saveCidInputs(){
+  for(const id of CID_KEYS){ const el=document.getElementById(id); if(el) localStorage.setItem('psifos:index3:'+id, el.value.trim()); }
+}
+function restoreCidInputs(){
+  for(const id of CID_KEYS){ const el=document.getElementById(id); if(!el) continue; const v=localStorage.getItem('psifos:index3:'+id); if(v) el.value=v; }
+}
+const KEY='psifos:index3:log';
+function loadLog(){ try { return JSON.parse(localStorage.getItem(KEY)||'[]'); } catch { return []; } }
+function saveLog(log){ localStorage.setItem(KEY, JSON.stringify(log)); }
+
+/* ===== tally ===== */
+function tally(log){
+  let yes=0,no=0; for(const r of log){ if(r.choice==='YES') yes++; else if(r.choice==='NO') no++; }
+  return {yes,no};
+}
+
+/* ===== UI helpers ===== */
+function setStatus(text,cls){
+  const el=document.getElementById('status');
+  el.textContent=text; el.className='status';
+  if(cls==='ok') el.classList.add('ok');
+  if(cls==='bad') el.classList.add('bad');
+}
+
+/* ===== render ===== */
+function render(){
+  const log=loadLog();
+  const {yes,no}=tally(log);
+  document.getElementById('yesCount').textContent=yes;
+  document.getElementById('noCount').textContent=no;
+  const tbody=document.querySelector('#logTable tbody');
+  tbody.innerHTML='';
+  for(const r of log){
+    const tr=document.createElement('tr');
+    tr.innerHTML = `
+      <td>${r.n}</td>
+      <td>${r.choice}</td>
+      <td><span class="muted">${fmtTs(r.ts)}</span><br><span class="small">${r.ts}</span></td>
+      <td><code title="${r.prevHash}">${r.prevHash===null?'<em>null</em>':r.prevHash.slice(0,20)+'…'}</code></td>
+      <td><code title="${r.hash}">${r.hash.slice(0,20)}…</code></td>`;
+    tbody.appendChild(tr);
+  }
+  document.getElementById('tip').textContent=`Stored locally in this browser as ${KEY}`;
+}
+
+/* ===== chain operations ===== */
+async function appendVote(choice){
+  const log=loadLog();
+  const n=log.length+1, ts=Math.floor(Date.now()/1000), prevHash=log.length?log[log.length-1].hash:null;
+  const rec={n,choice,ts,prevHash};
+  const hash=await sha256Hex(stableStringify(rec));
+  log.push({...rec,hash});
+  saveLog(log);
+  render();
+  await updateDigestUI();
+  setStatus(`Appended #${n} ${choice} | hash ${hash.slice(0,12)}…`);
+  verifyChain(false);
+}
+
+async function verifyChain(showOK=true){
+  const setExports = (on)=>{
+    const a=document.getElementById('exportLogBtn');
+    const b=document.getElementById('exportSnapBtn');
+    if(a) a.disabled = !on;
+    if(b) b.disabled = !on;
+  };
+  const log=loadLog();
+  if(!log.length){ setStatus('Log empty.','ok'); setExports(false); return true; }
+  for(let i=0;i<log.length;i++){
+    const rec=log[i];
+    if(rec.n!==i+1){ setStatus(`Index mismatch at i=${i}`,'bad'); setExports(false); return false; }
+    if(i===0 && rec.prevHash!==null){ setStatus('First record prevHash must be null','bad'); setExports(false); return false; }
+    if(i>0 && rec.prevHash!==log[i-1].hash){ setStatus(`Broken link at #${rec.n}`,'bad'); setExports(false); return false; }
+    const {hash, ...withoutHash}=rec;
+    const expected=await sha256Hex(stableStringify(withoutHash));
+    if(hash!==expected){ setStatus(`Hash mismatch at #${rec.n}`,'bad'); setExports(false); return false; }
+  }
+  if(showOK) setStatus(`Chain OK • ${log.length} records`,'ok');
+  setExports(true);
+  return true;
+}
+
+/* ===== snapshot & export ===== */
+async function buildSnapshot(){
+  const log=loadLog();
+  const digest=await sha256Hex(stableStringify(log));
+  const tipHash=log.length?log[log.length-1].hash:null;
+  const {yes,no}=tally(log);
+  const prev=document.getElementById('prevSnapshotCid').value||null;
+  return {digest, tipHash, tally:{yes,no}, records:log.length, prevSnapshotCID:prev};
+}
+
+async function downloadJSON(obj,filename){
+  const blob=new Blob([JSON.stringify(obj,null,2)],{type:'application/json'});
+  const url=URL.createObjectURL(blob);
+  Object.assign(document.createElement('a'),{href:url,download:filename}).click();
+  URL.revokeObjectURL(url);
+}
+
+async function exportLog(){
+  await downloadJSON(loadLog(),'psifos-log.json');
+}
+
+async function exportSnapshot(){
+  const ok = await verifyChain(false);
+  if(!ok){ setStatus('Cannot export snapshot: local chain invalid','bad'); return; }
+  const snap=await buildSnapshot();
+  await downloadJSON(snap,'psifos-snapshot.json');
+  await updateDigestUI();
+  setStatus('Snapshot exported. Pin log first, then snapshot.','ok');
+}
+
+const pause = (ms)=>new Promise(r=>setTimeout(r,ms));
+// ====== Export Checkpoint & Copy Buttons ======
+async function exportCheckpoint(){
+  const ok = await verifyChain(true);
+  if(!ok){ setStatus('Cannot export checkpoint: chain invalid','bad'); return; }
+  setStatus('Exporting checkpoint…');
+  // Export log
+  await downloadJSON(loadLog(),'psifos-log.json');
+  await pause(200);
+  // Export snapshot
+  const snap=await buildSnapshot();
+  await downloadJSON(snap,'psifos-snapshot.json');
+  await pause(200);
+  // Export digest.bin
+  await downloadDigestBin();
+  setStatus('Checkpoint exported: log, snapshot, digest.bin.','ok');
+}
+function wireCopyButtons(){
+  document.querySelectorAll('button[data-copy]').forEach(btn=>{
+    btn.onclick=()=>{
+      const id=btn.getAttribute('data-copy');
+      const el=document.getElementById(id); if(!el) return;
+      const text=el.textContent;
+      try{
+        if(navigator.clipboard && window.isSecureContext){
+          navigator.clipboard.writeText(text).then(()=>setStatus('Copied to clipboard.','ok'));
+        }else{
+          const ta=document.createElement('textarea');
+          ta.value=text; ta.style.position='fixed'; ta.style.opacity='0'; ta.style.left='-9999px';
+          document.body.appendChild(ta); ta.focus(); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);
+          setStatus('Copied to clipboard.','ok');
+        }
+      }catch(e){ setStatus('Copy failed: '+(e.message||String(e)),'bad'); }
+    };
+  });
+}
+
+/* ===== IPFS fetch ===== */
+async function fetchJSONfromGateways(cid,path=''){
+  const gws=[
+    'https://ipfs.io',
+    'https://cloudflare-ipfs.com',
+    'http://127.0.0.1:8080'
+  ];
+  const attempts = gws.map(base=>{
+    const url=`${base}/ipfs/${cid}${path}`; const ctrl=new AbortController();
+    const to=setTimeout(()=>ctrl.abort(),7000);
+    logc('try', url);
+    return fetch(url,{signal:ctrl.signal}).then(r=>{ clearTimeout(to); if(!r.ok) throw new Error(`GET ${r.status}`); return r.json(); });
+  });
+  try{
+    const res = await Promise.any(attempts);
+    logc('success from one gateway');
+    return res;
+  }catch(e){
+    logc('all gateways failed', String(e));
+    throw new Error('All gateways failed');
+  }
+}
+
+async function verifyFromCIDs(){
+  const inline = document.getElementById('verifyCidStatus');
+  const setInline = (msg,cls)=>{ if(!inline) return; inline.textContent=msg; inline.className='small'; if(cls) inline.classList.add(cls); };
+  setInline('Verifying…');
+  setStatus('Verifying from IPFS...');
+  saveCidInputs();
+  logc('start verifyFromCIDs');
+  try{
+    const recCID=document.getElementById('recordsCid').value.trim();
+    const snapCID=document.getElementById('snapshotCid').value.trim();
+    const prevCID=document.getElementById('prevSnapshotCid').value.trim();
+    if(!recCID && !snapCID){ setStatus('Provide Records CID or Snapshot CID','bad'); setInline('Provide Records CID or Snapshot CID','bad'); logc('no cids provided'); return; }
+
+    let remoteLog=null,digest=null,tip=null,tallies=null;
+    if(recCID){
+      setInline('Fetching records…');
+      logc('fetch records', recCID);
+      remoteLog = await fetchJSONfromGateways(recCID);
+      if(!Array.isArray(remoteLog)) throw new Error('records: not an array');
+      for(let i=0;i<remoteLog.length;i++){
+        const r=remoteLog[i];
+        if(r.n!==i+1) throw new Error(`records: index mismatch at i=${i}`);
+        if(i===0 && r.prevHash!==null) throw new Error('records: first prevHash must be null');
+        if(i>0 && r.prevHash!==remoteLog[i-1].hash) throw new Error(`records: broken link at #${r.n}`);
+      }
+      const canon = remoteLog.map(({n,choice,ts,prevHash,hash})=>({n,choice,ts,prevHash,hash}));
+      digest = await sha256Hex(stableStringify(canon));
+      tip    = remoteLog.length? remoteLog[remoteLog.length-1].hash : null;
+      tallies= tally(remoteLog);
+      logc('records ok', {digest, tip, tallies});
+    }
+
+    if(snapCID){
+      setInline('Fetching snapshot…');
+      logc('fetch snapshot', snapCID);
+      const snap = await fetchJSONfromGateways(snapCID);
+      if(digest && snap.digest!==digest) throw new Error('snapshot: digest mismatch');
+      if(tip    && snap.tipHash!==tip)   throw new Error('snapshot: tipHash mismatch');
+      if(tallies && (snap.tally.yes!==tallies.yes || snap.tally.no!==tallies.no)) throw new Error('snapshot: tally mismatch');
+      if(prevCID && snap.prevSnapshotCID!==prevCID) throw new Error('snapshot: prevSnapshotCID mismatch');
+      logc('snapshot ok');
+    }
+
+    setStatus('Remote files verified ✓','ok');
+    setInline('Remote files verified ✓','ok');
+    logc('verify ok');
+  }catch(err){
+    const msg='Verify failed: '+(err.message||String(err));
+    setStatus(msg,'bad');
+    setInline(msg,'bad');
+    logc('verify fail', err);
+  }
+}
+
+/* ===== OTS ===== */
+
+let otsProof=null;
+function attachOTS(e){
+  const f=e.target.files[0];
+  if(f){ otsProof=f; document.getElementById('otsName').textContent=f.name; }
+}
+
+/* ===== wire up ===== */
+document.getElementById('yesBtn').onclick=()=>appendVote('YES');
+document.getElementById('noBtn').onclick =()=>appendVote('NO');
+document.getElementById('verifyBtn').onclick=()=>verifyChain();
+document.getElementById('exportLogBtn').onclick=()=>exportLog();
+document.getElementById('exportSnapBtn').onclick=()=>exportSnapshot();
+document.getElementById('resetBtn').onclick=()=>{
+  if(confirm('Clear local log?')){
+    localStorage.removeItem(KEY);
+    render();
+    setStatus('Log cleared.','ok');
+    verifyChain(false);
+    updateDigestUI();
+  }
+};
+document.getElementById('verifyCidBtn').onclick=()=>verifyFromCIDs();
+['recordsCid','snapshotCid','prevSnapshotCid'].forEach(id=>{
+  const el=document.getElementById(id); if(el) el.addEventListener('input', saveCidInputs);
+});
+document.getElementById('downloadDigestBtn').onclick=()=>downloadDigestBin();
+document.getElementById('otsInput').onchange=attachOTS;
+
+initTheme();
+const themeBtn=document.getElementById('themeBtn');
+if(themeBtn){ themeBtn.onclick=()=>{ const cur=document.documentElement.getAttribute('data-theme')==='dark'?'dark':'light'; applyTheme(cur==='dark'?'light':'dark'); }; }
+
+render();
+restoreCidInputs();
+updateDigestUI();
+verifyChain(false);
+
+// Wire up exportCheckpoint and copy buttons
+const exportCk=document.getElementById('exportCheckpointBtn');
+if(exportCk){ exportCk.onclick=()=>exportCheckpoint(); }
+wireCopyButtons();
+</script>
+</body>
+</html>
